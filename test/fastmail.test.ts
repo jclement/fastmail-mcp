@@ -1,0 +1,96 @@
+import { describe, expect, test, afterEach } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { bootTestApp, createTestUser, type TestApp } from "./helpers.ts";
+import { createConnection } from "../src/connections/store.ts";
+import { createApiToken } from "../src/auth/tokens.ts";
+
+let app: TestApp;
+afterEach(async () => {
+  await app?.close();
+});
+
+function jsonOf(result: CallToolResult): any {
+  const block = result.content.find((c) => c.type === "text");
+  return block && block.type === "text" ? JSON.parse(block.text) : null;
+}
+
+async function clientFor(userId: number): Promise<Client> {
+  const token = createApiToken(app.db, userId, "cli").token;
+  const client = new Client({ name: "t", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${app.baseUrl}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  return client;
+}
+
+describe("Fastmail tools", () => {
+  test("advertises mail, calendar and contacts tools for a full-scope token", async () => {
+    app = await bootTestApp();
+    const u = createTestUser(app.db, "U");
+    createConnection(app.db, app.config.masterKey, u, { slug: "fm", label: "FM", token: "tok-full", baseUrl: app.jmap.sessionUrl });
+    const client = await clientFor(u);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("fm__email_list_mailboxes");
+    expect(names).toContain("fm__email_send");
+    expect(names).toContain("fm__calendar_create_event");
+    expect(names).toContain("fm__contacts_create");
+    await client.close();
+  });
+
+  test("hides calendar tools when the token's session lacks the capability", async () => {
+    app = await bootTestApp();
+    const u = createTestUser(app.db, "U");
+    // the fake JMAP server omits the calendars capability for tokens containing "no-calendar"
+    createConnection(app.db, app.config.masterKey, u, { slug: "fm", label: "FM", token: "tok-no-calendar", baseUrl: app.jmap.sessionUrl });
+    const client = await clientFor(u);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names.some((n) => n.startsWith("fm__email_"))).toBe(true);
+    expect(names.some((n) => n.startsWith("fm__calendar_"))).toBe(false);
+    await client.close();
+  });
+
+  test("a capability filter restricts the advertised groups", async () => {
+    app = await bootTestApp();
+    const u = createTestUser(app.db, "U");
+    createConnection(app.db, app.config.masterKey, u, { slug: "fm", label: "FM", token: "tok", baseUrl: app.jmap.sessionUrl, capsFilter: "email" });
+    const client = await clientFor(u);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names.some((n) => n.startsWith("fm__email_"))).toBe(true);
+    expect(names.some((n) => n.startsWith("fm__calendar_"))).toBe(false);
+    expect(names.some((n) => n.startsWith("fm__contacts_"))).toBe(false);
+    // and a filtered-out tool refuses to run even if called directly
+    const res = (await client.callTool({ name: "fm__calendar_list" })) as CallToolResult;
+    expect(res.isError).toBe(true);
+    await client.close();
+  });
+
+  test("email_search returns messages; calendar_create_event and contacts_create succeed", async () => {
+    app = await bootTestApp();
+    const u = createTestUser(app.db, "U");
+    createConnection(app.db, app.config.masterKey, u, { slug: "fm", label: "FM", token: "tok", baseUrl: app.jmap.sessionUrl });
+    const client = await clientFor(u);
+
+    const search = (await client.callTool({ name: "fm__email_search", arguments: { mailbox: "inbox" } })) as CallToolResult;
+    expect(jsonOf(search).messages.length).toBe(1);
+
+    const ev = (await client.callTool({
+      name: "fm__calendar_create_event",
+      arguments: { title: "Sync", start: "2026-07-01T10:00:00" },
+    })) as CallToolResult;
+    expect(ev.isError).toBeFalsy();
+    expect(jsonOf(ev).id).toBeTruthy();
+
+    const contact = (await client.callTool({
+      name: "fm__contacts_create",
+      arguments: { firstName: "Grace", emails: ["grace@example.test"] },
+    })) as CallToolResult;
+    expect(contact.isError).toBeFalsy();
+    expect(jsonOf(contact).id).toBeTruthy();
+
+    await client.close();
+  });
+});

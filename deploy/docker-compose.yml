@@ -1,0 +1,30 @@
+# Single-container deployment of the Fastmail MCP wrapper.
+#
+# Put this behind a TLS-terminating reverse proxy / tunnel that sets
+# X-Forwarded-Proto and X-Forwarded-Host (passkeys require a secure origin).
+# Registration is OPEN — anyone who can reach the URL can create an account, so
+# the network boundary (VPN / private ingress / Cloudflare Access) is the real
+# perimeter. Restrict who can reach this service.
+services:
+  app:
+    # Published by CI to GHCR. To build locally instead, run with --build.
+    image: ghcr.io/jclement/fastmail-mcp:latest
+    build:
+      context: ..
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # 32-byte key that encrypts every stored token. REQUIRED in production.
+      # Generate: openssl rand -base64 32 — and BACK IT UP. Losing it makes all
+      # stored tokens unrecoverable.
+      MASTER_KEY: "${MASTER_KEY:?set MASTER_KEY in .env (openssl rand -base64 32)}"
+      # Optionally hard-pin the public origin instead of deriving from proxy headers:
+      # PUBLIC_URL: "https://fastmail-mcp.example.com"
+      # Optionally point at a non-Fastmail JMAP endpoint as the default:
+      # FASTMAIL_BASE_URL: "https://api.fastmail.com/jmap/session"
+    volumes:
+      - fastmail-mcp-data:/data
+
+volumes:
+  fastmail-mcp-data:
