@@ -5,6 +5,8 @@ import type { AuthEnv } from "../auth/middleware.ts";
 import { abortRegistry, hashToken, mintToken } from "../auth/tokens.ts";
 import { isRegistrableRedirectUri, pkceChallengeFromVerifier, redirectUriMatches } from "./policy.ts";
 import { ConsentPage, OAuthErrorPage } from "../web/routes/consent.tsx";
+import { listConnections } from "../connections/store.ts";
+import { parseScopeForm, serializeScope } from "../auth/scope.ts";
 import { recordAdmin } from "../audit.ts";
 import { logger } from "../log.ts";
 
@@ -28,9 +30,12 @@ function getClient(db: Database, clientId: string): ClientRow | null {
   return db.query<ClientRow, [string]>("SELECT * FROM oauth_clients WHERE client_id = ?").get(clientId);
 }
 
-function hasConsent(db: Database, clientId: string, userId: number): boolean {
-  return !!db
-    .query<{ 1: number }, [string, number]>("SELECT 1 FROM oauth_consents WHERE client_id = ? AND user_id = ?")
+/** A prior consent row (with the scope chosen then), or null if never consented. */
+function priorConsent(db: Database, clientId: string, userId: number): { scope: string | null } | null {
+  return db
+    .query<{ scope: string | null }, [string, number]>(
+      "SELECT scope FROM oauth_consents WHERE client_id = ? AND user_id = ?",
+    )
     .get(clientId, userId);
 }
 
@@ -151,7 +156,7 @@ export function oauthPublicRouter(db: Database): Hono {
       }
       const row = db
         .query<
-          { code_hash: string; client_id: string; user_id: number; redirect_uri: string; code_challenge: string; resource: string | null; expires_at: number; used_at: number | null },
+          { code_hash: string; client_id: string; user_id: number; redirect_uri: string; code_challenge: string; resource: string | null; expires_at: number; used_at: number | null; scope: string | null },
           [string]
         >("SELECT * FROM oauth_authorization_codes WHERE code_hash = ?")
         .get(hashToken(code));
@@ -179,8 +184,8 @@ export function oauthPublicRouter(db: Database): Hono {
       const refresh = mintToken("refresh");
       const now = Math.floor(Date.now() / 1000);
       db.query(
-        "INSERT INTO oauth_grants (id, client_id, user_id, access_token_hash, access_expires_at, refresh_token_hash, refresh_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      ).run(randomBytes(12).toString("base64url"), clientId, row.user_id, access.hash, now + ACCESS_TTL_S, refresh.hash, now + REFRESH_TTL_S);
+        "INSERT INTO oauth_grants (id, client_id, user_id, access_token_hash, access_expires_at, refresh_token_hash, refresh_expires_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(randomBytes(12).toString("base64url"), clientId, row.user_id, access.hash, now + ACCESS_TTL_S, refresh.hash, now + REFRESH_TTL_S, row.scope);
       return c.json({
         access_token: access.token,
         token_type: "Bearer",
@@ -317,11 +322,11 @@ function validateAuthorizeRequest(
   };
 }
 
-function issueCodeAndRedirect(db: Database, userId: number, params: AuthorizeParams): string {
+function issueCodeAndRedirect(db: Database, userId: number, params: AuthorizeParams, scopeJson: string | null): string {
   const code = mintToken("code");
   db.query(
-    "INSERT INTO oauth_authorization_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  ).run(code.hash, params.client_id, userId, params.redirect_uri, params.code_challenge, params.resource ?? null, Math.floor(Date.now() / 1000) + CODE_TTL_S);
+    "INSERT INTO oauth_authorization_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, resource, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(code.hash, params.client_id, userId, params.redirect_uri, params.code_challenge, params.resource ?? null, Math.floor(Date.now() / 1000) + CODE_TTL_S, scopeJson);
   const u = new URL(params.redirect_uri);
   u.searchParams.set("code", code.token);
   if (params.state) u.searchParams.set("state", params.state);
@@ -339,10 +344,12 @@ export function oauthInteractiveRouter(db: Database): Hono<AuthEnv> {
       if ("redirect" in v) return c.redirect(v.redirect);
       return c.html(OAuthErrorPage({ message: v.fatal }), 400);
     }
-    if (hasConsent(db, v.params.client_id, userId)) {
-      return c.redirect(issueCodeAndRedirect(db, userId, v.params));
+    const prior = priorConsent(db, v.params.client_id, userId);
+    if (prior) {
+      // Re-authorize silently, reusing the scope chosen at the original consent.
+      return c.redirect(issueCodeAndRedirect(db, userId, v.params, prior.scope));
     }
-    return c.html(ConsentPage({ client: v.client, params: q }));
+    return c.html(ConsentPage({ client: v.client, params: q, connections: listConnections(db, userId) }));
   });
 
   app.post("/consent", async (c) => {
@@ -364,9 +371,16 @@ export function oauthInteractiveRouter(db: Database): Hono<AuthEnv> {
       if (v.params.state) u.searchParams.set("state", v.params.state);
       return c.redirect(u.toString());
     }
-    db.query("INSERT INTO oauth_consents (client_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(v.params.client_id, userId);
+    // Build the chosen scope from the consent form (null = full access).
+    const connIds = listConnections(db, userId).map((conn) => conn.id);
+    const scope = parseScopeForm(body as Record<string, unknown>, connIds);
+    const scopeJson = scope ? serializeScope(scope) : null;
+    // Persist the choice so a later silent re-authorize reuses it (update on re-consent).
+    db.query(
+      "INSERT INTO oauth_consents (client_id, user_id, scope) VALUES (?, ?, ?) ON CONFLICT(client_id, user_id) DO UPDATE SET scope = excluded.scope",
+    ).run(v.params.client_id, userId, scopeJson);
     recordAdmin(db, userId, "oauth.consent", { target: v.client.client_name });
-    return c.redirect(issueCodeAndRedirect(db, userId, v.params));
+    return c.redirect(issueCodeAndRedirect(db, userId, v.params, scopeJson));
   });
 
   return app;

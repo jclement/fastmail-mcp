@@ -19,6 +19,7 @@ import type { SessionCache } from "../fastmail/session-cache.ts";
 import type { SessionInfo } from "../fastmail/jmap.ts";
 import { advertisedGroups, groupForTool } from "../fastmail/tools/registry.ts";
 import { makeContext } from "../fastmail/tools/types.ts";
+import { connectionAllowed, modeFor, toolAllowed } from "../auth/scope.ts";
 import { fail, ok } from "./respond.ts";
 import { logger } from "../log.ts";
 
@@ -59,6 +60,8 @@ function splitName(qualified: string): { slug: string; name: string } | null {
 export function createProxyServer(deps: ProxyDeps): Server {
   const { db, sessionCache, masterKey, principal } = deps;
   const userId = principal.userId;
+  // Optional per-credential restriction; null = unrestricted. Only ever narrows.
+  const scope = principal.scope ?? null;
 
   const server = new Server(
     { name: "fastmail-mcp", version: "0.1.0" },
@@ -94,11 +97,15 @@ export function createProxyServer(deps: ProxyDeps): Server {
     const tools: Tool[] = [listConnectionsTool];
     await Promise.all(
       conns.map(async (conn) => {
+        // Scope can hide a whole connection from this credential.
+        if (!connectionAllowed(scope, conn.id)) return;
         try {
           const session = await sessionFor(conn);
           const groups = advertisedGroups(session, allowedGroups(conn));
           for (const g of groups) {
             for (const t of g.tools) {
+              // Scope further filters by group mode (none hides; read drops writes).
+              if (!toolAllowed(scope, g.group, t)) continue;
               tools.push({
                 ...t,
                 name: `${conn.slug}${SEP}${t.name}`,
@@ -130,11 +137,17 @@ export function createProxyServer(deps: ProxyDeps): Server {
 
     if (fullName === "list_connections") {
       const result = ok(
-        listConnections(db, userId).map((c) => ({
-          slug: c.slug,
-          label: c.label,
-          capabilities: [...allowedGroups(c)],
-        })),
+        listConnections(db, userId)
+          .filter((c) => connectionAllowed(scope, c.id))
+          .map((c) => ({
+            slug: c.slug,
+            label: c.label,
+            // group:mode for each usable group (e.g. "email:r"); "none" groups omitted.
+            capabilities: [...allowedGroups(c)]
+              .map((g) => ({ g, mode: modeFor(scope, g) }))
+              .filter((x) => x.mode !== "none")
+              .map((x) => `${x.g}:${x.mode}`),
+          })),
       );
       deps.onCall?.(null, fullName, args, result, elapsed());
       return result;
@@ -154,10 +167,26 @@ export function createProxyServer(deps: ProxyDeps): Server {
       deps.onCall?.(parsed.slug, parsed.name, args, result, elapsed());
       return result;
     }
+    // Scope check: this credential may not be allowed to reach this connection.
+    if (!connectionAllowed(scope, conn.id)) {
+      const result = fail("FORBIDDEN_CONNECTION", `This credential is not scoped to connection '${conn.slug}'.`);
+      deps.onCall?.(conn.slug, parsed.name, args, result, elapsed());
+      return result;
+    }
 
     const grp = groupForTool(parsed.name);
     if (!grp) {
       const result = fail("UNKNOWN_TOOL", `Tool '${parsed.name}' is not a Fastmail tool.`);
+      deps.onCall?.(conn.slug, parsed.name, args, result, elapsed());
+      return result;
+    }
+    // Scope check: the group may be hidden or read-only for this credential.
+    const toolDef = grp.tools.find((t) => t.name === parsed.name);
+    if (toolDef && !toolAllowed(scope, grp.group, toolDef)) {
+      const result =
+        modeFor(scope, grp.group) === "none"
+          ? fail("FORBIDDEN_CAPABILITY", `This credential is not scoped to ${grp.group} on '${conn.slug}'.`)
+          : fail("READ_ONLY_TOKEN", `This credential has read-only ${grp.group} access; '${parsed.name}' is a write tool.`);
       deps.onCall?.(conn.slug, parsed.name, args, result, elapsed());
       return result;
     }

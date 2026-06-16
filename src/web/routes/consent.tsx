@@ -1,4 +1,6 @@
 import { Layout } from "../layout.tsx";
+import { ScopeFields } from "../scope-fields.tsx";
+import type { ConnectionRow } from "../../connections/store.ts";
 import type { ClientRow } from "../../oauth/router.ts";
 
 function hostOf(uris: string): string {
@@ -9,8 +11,12 @@ function hostOf(uris: string): string {
   }
 }
 
-export function ConsentPage(props: { client: ClientRow; params: Record<string, string> }) {
-  const { client, params } = props;
+export function ConsentPage(props: {
+  client: ClientRow;
+  params: Record<string, string>;
+  connections: Pick<ConnectionRow, "id" | "slug" | "label">[];
+}) {
+  const { client, params, connections } = props;
   const hidden = ["client_id", "redirect_uri", "state", "code_challenge", "code_challenge_method", "response_type", "resource", "scope"];
   return (
     <Layout title="Authorize" nav={false}>
@@ -23,15 +29,18 @@ export function ConsentPage(props: { client: ClientRow; params: Record<string, s
           <span class="font-semibold text-text">{client.client_name}</span> wants to access your Fastmail
           connections through this server (redirects to <span class="font-mono">{hostOf(client.redirect_uris)}</span>).
         </p>
-        <p class="mb-6 text-sm text-text-muted">It will act as you and can call tools on every connection you have configured.</p>
-        <form method="post" action="/oauth/consent" class="flex gap-3">
+        <p class="mb-6 text-sm text-text-muted">It will act as you. Choose what it may access below.</p>
+        <form method="post" action="/oauth/consent" class="flex flex-col gap-4">
           {hidden.map((k) => (params[k] ? <input type="hidden" name={k} value={params[k]} /> : null))}
-          <button name="decision" value="deny" class="flex-1 rounded-md border border-base-600 px-4 py-2 text-sm hover:bg-base-800">
-            Deny
-          </button>
-          <button name="decision" value="approve" class="flex-1 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover">
-            Approve
-          </button>
+          <ScopeFields connections={connections} />
+          <div class="flex gap-3">
+            <button name="decision" value="deny" class="flex-1 rounded-md border border-base-600 px-4 py-2 text-sm hover:bg-base-800">
+              Deny
+            </button>
+            <button name="decision" value="approve" class="flex-1 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover">
+              Approve
+            </button>
+          </div>
         </form>
       </div>
     </Layout>

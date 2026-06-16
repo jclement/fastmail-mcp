@@ -44,8 +44,14 @@ invariant the whole design protects. Routing, auth, and the proxy keep
 - `config.ts` — env parsing incl. `MASTER_KEY`, `FASTMAIL_BASE_URL`, session
   cache TTLs. `crypto.ts` — AES-256-GCM seal/open for tokens (`sealSecret`/`openSecret`).
 - `auth/` — `webauthn.ts` (multi-user passkeys), `sessions.ts`, `tokens.ts`
-  (static + OAuth bearer; `AuthPrincipal.userId` is the tenant), `middleware.ts`.
+  (static + OAuth bearer; `AuthPrincipal.userId` is the tenant), `middleware.ts`,
+  `scope.ts` (optional per-credential `TokenScope`: a connection allowlist + a
+  per-capability read/write/none mode. `null` = unrestricted; it can only ever
+  *narrow* access, never widen `caps_filter` or the tenant boundary. Read vs
+  write is derived from each tool's `readOnlyHint`).
 - `oauth/` — hand-rolled OAuth 2.1 AS; clients global, consent + grants per-user.
+  The scope chosen at consent is stored on the consent row, threaded onto the
+  auth code, and copied to the grant (survives refresh).
 - `connections/store.ts` — connections CRUD; token seal/open; **every query
   scoped to `user_id`**. A connection is `{slug, label, base_url, token,
   caps_filter}`.
@@ -54,9 +60,9 @@ invariant the whole design protects. Routing, auth, and the proxy keep
     `accountIdFor`, capability urns.
   - `session-cache.ts` — per-connection cached session + reference cache;
     lazy/fingerprint/reap, fingerprint = `connection.updated_at`.
-  - `tools/{email,calendar,contacts}.ts` — capability-grouped tool defs +
-    handlers; `tools/registry.ts` resolves names→groups and gates by capability;
-    `tools/types.ts` has `ToolContext`/`ToolGroup`.
+  - `tools/{email,calendar,contacts,masked-email}.ts` — capability-grouped tool
+    defs + handlers; `tools/registry.ts` resolves names→groups and gates by
+    capability; `tools/types.ts` has `ToolContext`/`ToolGroup`.
 - `mcp/` — `proxy.ts` (per-user `Server`, namespacing `<slug>__<tool>`, the
   tenant-isolation chokepoint in `tools/call`, capability gating), `respond.ts`,
   `runtime.ts` (`{ sessionCache, masterKey }`).

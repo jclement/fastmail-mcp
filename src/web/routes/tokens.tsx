@@ -1,8 +1,11 @@
 import { Hono } from "hono";
 import type { Database } from "bun:sqlite";
 import { Layout, Card, ago } from "../layout.tsx";
+import { ScopeFields } from "../scope-fields.tsx";
 import type { AuthEnv } from "../../auth/middleware.ts";
 import { createApiToken, listApiTokens, revokeApiToken, type ApiTokenRow } from "../../auth/tokens.ts";
+import { describeScope, parseScope, parseScopeForm } from "../../auth/scope.ts";
+import { listConnections, type ConnectionRow } from "../../connections/store.ts";
 import { recordAdmin } from "../../audit.ts";
 
 function TokenTable(props: { tokens: ApiTokenRow[] }) {
@@ -16,6 +19,7 @@ function TokenTable(props: { tokens: ApiTokenRow[] }) {
         <tr class="border-b border-base-700 text-left text-text-muted">
           <th class="py-2 pr-4 font-medium">Name</th>
           <th class="py-2 pr-4 font-medium">Token</th>
+          <th class="py-2 pr-4 font-medium">Access</th>
           <th class="py-2 pr-4 font-medium">Created</th>
           <th class="py-2 pr-4 font-medium">Last used</th>
           <th class="py-2"></th>
@@ -26,6 +30,7 @@ function TokenTable(props: { tokens: ApiTokenRow[] }) {
           <tr class="border-b border-base-800">
             <td class="py-2 pr-4">{t.name}</td>
             <td class="py-2 pr-4 font-mono text-text-muted">{t.token_prefix}…</td>
+            <td class="py-2 pr-4 text-text-muted">{describeScope(parseScope(t.scope))}</td>
             <td class="py-2 pr-4 text-text-muted">{ago(t.created_at)}</td>
             <td class="py-2 pr-4 text-text-muted">{ago(t.last_used_at)}</td>
             <td class="py-2 text-right">
@@ -45,15 +50,18 @@ function TokenTable(props: { tokens: ApiTokenRow[] }) {
   );
 }
 
-function TokensPage(props: { tokens: ApiTokenRow[]; mcpUrl: string }) {
+function TokensPage(props: { tokens: ApiTokenRow[]; mcpUrl: string; connections: ConnectionRow[] }) {
   return (
     <Layout title="Tokens" activeNav="/app/tokens">
       <div class="space-y-6">
         <h1 class="text-xl font-semibold">API tokens</h1>
         <Card title="Create token">
-          <form hx-post="/app/tokens" hx-target="#new-token-result" hx-swap="innerHTML" class="flex gap-3">
-            <input type="text" name="name" required placeholder="e.g. Claude Code on laptop" class="flex-1 rounded-md border border-base-600 bg-base-800 px-3 py-2 text-sm focus:border-accent focus:outline-none" />
-            <button type="submit" class="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover">Create</button>
+          <form hx-post="/app/tokens" hx-target="#new-token-result" hx-swap="innerHTML" class="flex flex-col gap-3">
+            <div class="flex gap-3">
+              <input type="text" name="name" required placeholder="e.g. Claude Code on laptop" class="flex-1 rounded-md border border-base-600 bg-base-800 px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+              <button type="submit" class="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover">Create</button>
+            </div>
+            <ScopeFields connections={props.connections} />
           </form>
           <div id="new-token-result"></div>
         </Card>
@@ -92,7 +100,13 @@ export function tokensRouter(db: Database): Hono<AuthEnv> {
 
   app.get("/", (c) => {
     const userId = c.var.session!.user_id;
-    return c.html(<TokensPage tokens={listApiTokens(db, userId)} mcpUrl={`${c.var.publicOrigin}/mcp`} />);
+    return c.html(
+      <TokensPage
+        tokens={listApiTokens(db, userId)}
+        mcpUrl={`${c.var.publicOrigin}/mcp`}
+        connections={listConnections(db, userId)}
+      />,
+    );
   });
 
   app.post("/", async (c) => {
@@ -100,7 +114,9 @@ export function tokensRouter(db: Database): Hono<AuthEnv> {
     const body = await c.req.parseBody();
     const name = String(body.name ?? "").trim().slice(0, 100);
     if (!name) return c.html(<p class="mt-3 text-sm text-danger">Name is required.</p>);
-    const { token } = createApiToken(db, userId, name);
+    const connIds = listConnections(db, userId).map((conn) => conn.id);
+    const scope = parseScopeForm(body as Record<string, unknown>, connIds);
+    const { token } = createApiToken(db, userId, name, scope);
     recordAdmin(db, userId, "token.create", { target: name });
     return c.html(
       <>

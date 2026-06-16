@@ -97,6 +97,18 @@ claude mcp add --transport http fastmail http://localhost:3000/mcp \
 
 Ask the agent to call `list_connections`, then `<slug>__<tool>`.
 
+### Scoping a credential
+
+Both API tokens and OAuth-connected clients can be **scoped** to narrow what they
+can do. When creating an API token (or approving an OAuth client on the consent
+screen) you can restrict it to a subset of your connections and set a per-capability
+mode of **Full**, **Read-only**, or **None** (email / calendar / contacts / masked
+email). A scope only ever *narrows* access — it intersects with the connection's own
+capability filter and never widens it. Leaving everything at the defaults grants full
+access (unchanged behaviour). Read vs write is derived from each tool, so a read-only
+mode advertises only the safe tools and rejects writes (`email_send`,
+`masked_email_create`, etc.).
+
 ## Deploy
 
 Single container. Put it behind a TLS-terminating proxy/tunnel that sets

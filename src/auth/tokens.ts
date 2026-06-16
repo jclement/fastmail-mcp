@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Database } from "bun:sqlite";
+import { parseScope, serializeScope, type TokenScope } from "./scope.ts";
 
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 
@@ -52,6 +53,8 @@ export interface AuthPrincipal {
   id: string;
   name: string;
   userId: number;
+  /** Optional capability restriction; null/undefined = unrestricted (full access). */
+  scope?: TokenScope | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -64,21 +67,28 @@ export interface ApiTokenRow {
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
+  scope: string | null;
 }
 
-export function createApiToken(db: Database, userId: number, name: string): { token: string; row: ApiTokenRow } {
+export function createApiToken(
+  db: Database,
+  userId: number,
+  name: string,
+  scope?: TokenScope | null,
+): { token: string; row: ApiTokenRow } {
   const { token, hash, prefix } = mintToken("static");
   const id = randomBase32(8);
-  db.query("INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash) VALUES (?, ?, ?, ?, ?)").run(
+  db.query("INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scope) VALUES (?, ?, ?, ?, ?, ?)").run(
     id,
     userId,
     name,
     prefix,
     hash,
+    scope ? serializeScope(scope) : null,
   );
   const row = db
     .query<ApiTokenRow, [string]>(
-      "SELECT id, name, token_prefix, created_at, last_used_at, revoked_at FROM api_tokens WHERE id = ?",
+      "SELECT id, name, token_prefix, created_at, last_used_at, revoked_at, scope FROM api_tokens WHERE id = ?",
     )
     .get(id)!;
   return { token, row };
@@ -87,7 +97,7 @@ export function createApiToken(db: Database, userId: number, name: string): { to
 export function listApiTokens(db: Database, userId: number): ApiTokenRow[] {
   return db
     .query<ApiTokenRow, [number]>(
-      "SELECT id, name, token_prefix, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
+      "SELECT id, name, token_prefix, created_at, last_used_at, revoked_at, scope FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC",
     )
     .all(userId);
 }
@@ -96,8 +106,8 @@ const LAST_USED_THROTTLE_S = 60;
 
 export function verifyApiToken(db: Database, token: string): AuthPrincipal | null {
   const row = db
-    .query<{ id: string; user_id: number; name: string; last_used_at: number | null }, [string]>(
-      "SELECT id, user_id, name, last_used_at FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
+    .query<{ id: string; user_id: number; name: string; last_used_at: number | null; scope: string | null }, [string]>(
+      "SELECT id, user_id, name, last_used_at, scope FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
     )
     .get(hashToken(token));
   if (!row) return null;
@@ -105,7 +115,7 @@ export function verifyApiToken(db: Database, token: string): AuthPrincipal | nul
   if (!row.last_used_at || now - row.last_used_at >= LAST_USED_THROTTLE_S) {
     db.query("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").run(now, row.id);
   }
-  return { kind: "static", id: row.id, name: row.name, userId: row.user_id };
+  return { kind: "static", id: row.id, name: row.name, userId: row.user_id, scope: parseScope(row.scope) };
 }
 
 /** Revoke a token, but only if it belongs to `userId` (tenant guard). */
@@ -128,10 +138,10 @@ export function revokeApiToken(db: Database, userId: number, id: string): boolea
 export function verifyOAuthAccessToken(db: Database, token: string): AuthPrincipal | null {
   const row = db
     .query<
-      { id: string; user_id: number; client_name: string; access_expires_at: number; last_used_at: number | null },
+      { id: string; user_id: number; client_name: string; access_expires_at: number; last_used_at: number | null; scope: string | null },
       [string]
     >(
-      `SELECT g.id, g.user_id, c.client_name, g.access_expires_at, g.last_used_at
+      `SELECT g.id, g.user_id, c.client_name, g.access_expires_at, g.last_used_at, g.scope
        FROM oauth_grants g JOIN oauth_clients c ON c.client_id = g.client_id
        WHERE g.access_token_hash = ? AND g.revoked_at IS NULL`,
     )
@@ -142,7 +152,7 @@ export function verifyOAuthAccessToken(db: Database, token: string): AuthPrincip
   if (!row.last_used_at || now - row.last_used_at >= LAST_USED_THROTTLE_S) {
     db.query("UPDATE oauth_grants SET last_used_at = ? WHERE id = ?").run(now, row.id);
   }
-  return { kind: "oauth", id: row.id, name: row.client_name, userId: row.user_id };
+  return { kind: "oauth", id: row.id, name: row.client_name, userId: row.user_id, scope: parseScope(row.scope) };
 }
 
 /** Dispatch on token prefix; unknown prefixes are tried against both tables. */
