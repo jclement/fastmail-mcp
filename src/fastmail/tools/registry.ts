@@ -3,10 +3,11 @@ import type { SessionInfo } from "../jmap.ts";
 import { emailGroup } from "./email.ts";
 import { calendarGroup } from "./calendar.ts";
 import { contactsGroup } from "./contacts.ts";
+import { maskedEmailGroup } from "./masked-email.ts";
 import type { ToolGroup } from "./types.ts";
 
 /** All tool groups, in display order. */
-export const TOOL_GROUPS: ToolGroup[] = [emailGroup, calendarGroup, contactsGroup];
+export const TOOL_GROUPS: ToolGroup[] = [emailGroup, calendarGroup, contactsGroup, maskedEmailGroup];
 
 const BY_GROUP = new Map<CapGroup, ToolGroup>(TOOL_GROUPS.map((g) => [g.group, g]));
 /** Resolve a bare (un-namespaced) tool name to the group that owns it. */

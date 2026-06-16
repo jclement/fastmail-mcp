@@ -67,7 +67,7 @@ describe("connections store", () => {
   test("a null filter allows all groups", () => {
     const a = createTestUser(db, "A");
     const conn = createConnection(db, key, a, { label: "All", token: "x" });
-    expect([...allowedGroups(conn)].sort()).toEqual(["calendar", "contacts", "email"]);
+    expect([...allowedGroups(conn)].sort()).toEqual(["calendar", "contacts", "email", "masked_email"]);
   });
 
   test("same slug allowed across different users", () => {

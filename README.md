@@ -14,8 +14,8 @@ manages their own connections. A user's token is never reachable by another user
 Fastmail speaks JMAP over HTTPS, authenticated with a bearer **API token**
 (`Authorization: Bearer <token>`). The token's session resource
 (`https://api.fastmail.com/jmap/session`) advertises which capabilities it can
-reach — mail, calendars, contacts. There is **no upstream MCP server to proxy
-to**, so this wrapper implements the tools in-process and:
+reach — mail, calendars, contacts, masked email. There is **no upstream MCP
+server to proxy to**, so this wrapper implements the tools in-process and:
 
 - caches each connection's JMAP **session metadata** (api URL + capabilities +
   account ids) and a few reference lists (mailboxes, calendars) — a light
@@ -58,6 +58,9 @@ Advertised per connection, gated by the token's capabilities:
   `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`.
 - **contacts** — `contacts_search`, `contacts_get`, `contacts_list_groups`,
   `contacts_create`, `contacts_update`, `contacts_delete`.
+- **masked_email** — `masked_email_list`, `masked_email_get`,
+  `masked_email_create`, `masked_email_update`, `masked_email_delete`. Gated on
+  Fastmail's `https://www.fastmail.com/dev/maskedemail` capability.
 
 ## Live status wall
 

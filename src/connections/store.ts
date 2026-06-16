@@ -6,7 +6,7 @@ import { openSecret, secretLast4, sealSecret } from "../crypto.ts";
 export const DEFAULT_BASE_URL = "https://api.fastmail.com/jmap/session";
 
 /** Capability groups a connection can advertise (subject to the token's scopes). */
-export const CAP_GROUPS = ["email", "calendar", "contacts"] as const;
+export const CAP_GROUPS = ["email", "calendar", "contacts", "masked_email"] as const;
 export type CapGroup = (typeof CAP_GROUPS)[number];
 
 /** Public view of a connection — never includes token material. */

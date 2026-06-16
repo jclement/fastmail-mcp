@@ -17,6 +17,7 @@ const ALL_CAPS = [
   "urn:ietf:params:jmap:submission",
   "urn:ietf:params:jmap:calendars",
   "urn:ietf:params:jmap:contacts",
+  "https://www.fastmail.com/dev/maskedemail",
 ];
 
 function bearer(req: Request): string {
@@ -27,6 +28,7 @@ function bearer(req: Request): string {
 function sessionFor(token: string, origin: string) {
   let caps = ALL_CAPS;
   if (token.includes("no-calendar")) caps = caps.filter((c) => !c.endsWith(":calendars"));
+  if (token.includes("no-masked")) caps = caps.filter((c) => c !== "https://www.fastmail.com/dev/maskedemail");
   const accountId = "acc1";
   const primaryAccounts: Record<string, string> = {};
   for (const c of caps) if (c !== "urn:ietf:params:jmap:core") primaryAccounts[c] = accountId;
@@ -121,6 +123,35 @@ function methodResponse(name: string, args: Record<string, unknown>, callId: str
     }
     case "ContactGroup/get":
       return r({ list: [{ id: "grp1", name: "Friends", contactIds: ["c1"] }] });
+    case "MaskedEmail/get": {
+      const all = [
+        {
+          id: "me1",
+          email: "masked1@fastmail.example",
+          state: "enabled",
+          forDomain: "https://example.com",
+          description: "Example signup",
+          url: null,
+          createdAt: "2026-06-10T00:00:00Z",
+          lastMessageAt: null,
+          createdBy: "Fastmail MCP",
+        },
+      ];
+      const ids = args.ids as string[] | null | undefined;
+      const list = ids == null ? all : all.filter((m) => ids.includes(m.id));
+      return r({ list });
+    }
+    case "MaskedEmail/set": {
+      // Echo back server-set fields (id, email) for created objects.
+      const created: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries((args.create as Record<string, Record<string, unknown>>) ?? {})) {
+        created[k] = { id: `me-${k}`, email: `masked-${k}@fastmail.example`, state: v.state ?? "enabled" };
+      }
+      const updated: Record<string, null> = {};
+      for (const k of Object.keys((args.update as Record<string, unknown>) ?? {})) updated[k] = null;
+      const destroyed = (args.destroy as string[]) ?? [];
+      return r({ created, updated, destroyed });
+    }
   }
   return ["error", { type: "unknownMethod" }, callId];
 }

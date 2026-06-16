@@ -38,6 +38,54 @@ describe("Fastmail tools", () => {
     expect(names).toContain("fm__email_send");
     expect(names).toContain("fm__calendar_create_event");
     expect(names).toContain("fm__contacts_create");
+    expect(names).toContain("fm__masked_email_create");
+    await client.close();
+  });
+
+  test("hides masked email tools when the token's session lacks the capability", async () => {
+    app = await bootTestApp();
+    const u = createTestUser(app.db, "U");
+    createConnection(app.db, app.config.masterKey, u, { slug: "fm", label: "FM", token: "tok-no-masked", baseUrl: app.jmap.sessionUrl });
+    const client = await clientFor(u);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names.some((n) => n.startsWith("fm__email_"))).toBe(true);
+    expect(names.some((n) => n.startsWith("fm__masked_email_"))).toBe(false);
+    await client.close();
+  });
+
+  test("masked email list/create/update/delete round-trip", async () => {
+    app = await bootTestApp();
+    const u = createTestUser(app.db, "U");
+    createConnection(app.db, app.config.masterKey, u, { slug: "fm", label: "FM", token: "tok", baseUrl: app.jmap.sessionUrl });
+    const client = await clientFor(u);
+
+    const list = (await client.callTool({ name: "fm__masked_email_list" })) as CallToolResult;
+    expect(jsonOf(list).maskedEmails.length).toBe(1);
+
+    const created = (await client.callTool({
+      name: "fm__masked_email_create",
+      arguments: { description: "Newsletter", forDomain: "https://shop.example" },
+    })) as CallToolResult;
+    expect(created.isError).toBeFalsy();
+    expect(jsonOf(created).email).toContain("@");
+    expect(jsonOf(created).state).toBe("enabled");
+
+    const upd = (await client.callTool({
+      name: "fm__masked_email_update",
+      arguments: { id: "me1", state: "disabled" },
+    })) as CallToolResult;
+    expect(upd.isError).toBeFalsy();
+
+    const del = (await client.callTool({ name: "fm__masked_email_delete", arguments: { id: "me1" } })) as CallToolResult;
+    expect(jsonOf(del).state).toBe("deleted");
+
+    // pending is not a valid update target
+    const bad = (await client.callTool({
+      name: "fm__masked_email_update",
+      arguments: { id: "me1", state: "pending" },
+    })) as CallToolResult;
+    expect(bad.isError).toBe(true);
+
     await client.close();
   });
 

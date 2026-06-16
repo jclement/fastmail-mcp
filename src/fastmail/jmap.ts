@@ -13,6 +13,8 @@ export const URN = {
   submission: "urn:ietf:params:jmap:submission",
   calendars: "urn:ietf:params:jmap:calendars",
   contacts: "urn:ietf:params:jmap:contacts",
+  // Fastmail's vendor extension; capability + MaskedEmail/{get,set}.
+  maskedEmail: "https://www.fastmail.com/dev/maskedemail",
 } as const;
 
 export interface JmapAccount {

@@ -31,7 +31,7 @@ export const SERVER_INSTRUCTIONS = `Fastmail MCP (multi-tenant).
 
 This server exposes your Fastmail account(s) over JMAP. Each connection is one
 Fastmail API token; the tools available for it depend on what that token can
-reach — mail, calendar, and/or contacts. Tools are namespaced by connection slug
+reach — mail, calendar, contacts, and/or masked email. Tools are namespaced by connection slug
 as "<slug>__<tool>" (e.g. "<slug>__email_search"). Call list_connections first to
 see your connections and their detected capabilities, then call the namespaced
 tools. You only ever see your own connections — tokens never cross between users.`;
@@ -84,7 +84,7 @@ export function createProxyServer(deps: ProxyDeps): Server {
   const listConnectionsTool: Tool = {
     name: "list_connections",
     description:
-      "List your configured Fastmail connections with their detected capabilities (mail/calendar/contacts). Tools for each connection are exposed as '<slug>__<tool>'.",
+      "List your configured Fastmail connections with their detected capabilities (mail/calendar/contacts/masked_email). Tools for each connection are exposed as '<slug>__<tool>'.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   };

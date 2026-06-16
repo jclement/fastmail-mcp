@@ -67,7 +67,7 @@ describe("tenant isolation", () => {
   test("list_connections returns only the caller's connections", async () => {
     const result = (await clientA.callTool({ name: "list_connections" })) as CallToolResult;
     expect(jsonOf(result)).toEqual([
-      { slug: "alpha", label: "Alice FM", capabilities: ["email", "calendar", "contacts"] },
+      { slug: "alpha", label: "Alice FM", capabilities: ["email", "calendar", "contacts", "masked_email"] },
     ]);
   });
 
